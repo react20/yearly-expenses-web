@@ -76,11 +76,30 @@ function cibc(lines){
   const sp=gv(/Payments\s+\$?([\d,]+\.\d\d)/),soc=gv(/Other\s+credits\s+\$?([\d,]+\.\d\d)/),sch=gv(/Total\s+charges\s+\+\s*\$?([\d,]+\.\d\d)/);
   let ch=0,oc=0;for(const r of rows)r[4]==='Purchase'?ch+=+r[2]:r[4]==='Credit'&&(oc+=+r[3]);
   return{bank:'CIBC',acct,key:p[0],ok:!rows.length||Math.abs(sp-pay)<.01&&Math.abs(soc-oc)<.01&&Math.abs(sch-ch)<.01,rows}}
+function scotiaBank(lines){
+  const t=lines.join('\n'),op=t.match(/Opening\s+Balance\s+on\s+(\w+)\s+(\d+),\s*(\d{4})/),cl=t.match(/Closing\s+Balance\s+on\s+(\w+)\s+(\d+),\s*(\d{4})/);
+  if(!op||!cl||!/Scotiabank|scotiabank\.com/i.test(t))return null;
+  const em=mi(cl[1]),ey=+cl[3],yr=m=>mi(m)<=em?ey:ey-1;
+  const prod=((t.match(/Your\s+(.+?)\s+(?:Bank\s+)?account\s+summary/i)||[])[1]||'Chequing').replace(/\s+Bank$/,'').trim();
+  const no=((t.match(/\b\d{5}\s+(\d{5})\s+(\d{2})\b/)||[]));const l4=no.length?(no[1]+no[2]).slice(-4):'';
+  const acct=`Scotiabank Chequing${l4?' \u2022\u2022'+l4:''}`;
+  const TW=num((t.match(/Minus\s+total\s+withdrawals\s+\$([\d,]+\.\d\d)/)||[])[1]||'0'),TD=num((t.match(/Plus\s+total\s+deposits\s+\$([\d,]+\.\d\d)/)||[])[1]||'0');
+  const rows=[];let W=0,D=0,cur=null,hdr=null,dc=0,tc=0,depc=0;
+  for(const raw of lines){
+    if(/\bDate\b/.test(raw)&&/Transactions/.test(raw)&&/Balance/.test(raw)){hdr=raw;dc=raw.indexOf('Date');tc=raw.indexOf('Transactions');depc=raw.indexOf('deposited');if(depc<0){const pv=lines[lines.indexOf(raw)-1]||'';depc=pv.lastIndexOf('Amounts')}continue}
+    if(!hdr)continue;const l=raw.length>dc?' '.repeat(Math.max(0,dc-1))+raw.slice(Math.max(0,dc-1)):raw;
+    const m=l.match(/^\s*([A-Z][a-z]{2})\s+(\d{1,2})\s{2,}(.+?)\s{2,}([\d,]+\.\d\d)(?:\s{2,}(-?\$?[\d,]+\.\d\d-?))?(?:\s{3,}[A-Za-z].*)?\s*$/);
+    if(m){cur=null;const ty=m[3].replace(/\s{2,}/g,' ').trim();if(/^(Opening|Closing) Balance/i.test(ty))continue;
+      const a=num(m[4]),dep=m.index+m[0].indexOf(m[4],m[0].indexOf(m[3])+m[3].length)+m[4].length>depc;
+      dep?D+=a:W+=a;cur=[`${yr(m[1])}-${p2(mi(m[1]))}-${p2(+m[2])}`,ty,dep?'':a.toFixed(2),dep?a.toFixed(2):'',dep?'Deposit':'Withdrawal',acct,0];rows.push(cur);continue}
+    if(cur&&!cur[6]){const s2=l.slice(Math.max(0,tc-2)).trim().split(/\s{3,}/)[0];if(s2&&Math.abs(l.search(/\S/)-tc)<=3&&!/^\d[\d -]*$/.test(s2)){cur[1]=`${s2} (${cur[1]})`;cur[6]=1}else if(s2)cur[6]=1}}
+  for(const r of rows){r.pop();if(/transfer to|transfer from|MB-Transfer|Credit Card\/LOC payment|Customer Transfer|Transfer$|Wealthsimple|\(Credit memo\)/i.test(r[1]))r[4]='Internal Transfer'}
+  return{bank:'Scotiabank',acct,key:op[0],ok:Math.abs(W-TW)<.01&&Math.abs(D-TD)<.01,rows}}
 const q=v=>`"${String(v).replace(/"/g,'""')}"`;
 return function(files){
   const out=[],notes=[],keys=new Set,accts=new Set,banks=new Set;
-  for(const f of files){const lines=layout(f.pages),r=scotia(lines)||cibc(lines)||td(lines,f.name);
-    if(!r){notes.push(`${f.name}: not a statement this app can read (TD bank account, Scotiabank Visa, CIBC credit card).`);continue}
+  for(const f of files){const lines=layout(f.pages),r=scotia(lines)||scotiaBank(lines)||cibc(lines)||td(lines,f.name);
+    if(!r){notes.push(`${f.name}: not a statement this app can read (TD or Scotiabank bank account, Scotiabank Visa, CIBC credit card).`);continue}
     if(keys.has(r.acct+r.key)){notes.push(`${f.name}: same statement as another file \u2014 skipped.`);continue}
     keys.add(r.acct+r.key);accts.add(r.acct);banks.add(r.bank);out.push(...r.rows);
     if(!r.ok)notes.push(`${f.name}: totals didn\u2019t match the statement \u2014 check this month.`)}
