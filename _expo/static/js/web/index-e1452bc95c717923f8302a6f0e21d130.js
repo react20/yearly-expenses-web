@@ -64,16 +64,18 @@ function cibc(lines){
   const no=((t.match(/(\d{4} XXXX XXXX \d{4})/)||[])[1]||'').replace(/\s/g,'');
   const acct=`${/Costco/i.test(t)?'CIBC Costco Mastercard':/Aventura/i.test(t)?'CIBC Aventura Card':/Dividend/i.test(t)?'CIBC Dividend Card':'CIBC Credit Card'}${no?' \u2022\u2022'+no.slice(-4):''}`;
   const CAT=/\s{2,}(Retail and Grocery|Transportation|Restaurants|Personal and Household Expenses|Home and Office Improvement|Hotel, Entertainment and Recreation|Professional and Financial Services|Foreign Currency Transactions|Health and Education|Cash Advances|Other Transactions)\s*$/;
-  const R=/^\s*([A-Z][a-z]{2})\s+(\d\d)\s+([A-Z][a-z]{2})\s+(\d\d)\s*(?:\u00dd\s*)?(.+?)\s{2,}(-?)\$?([\d,]+\.\d\d)\s*$/;
+  const R=/^\s*(?:\*\d+\*\s*)?([A-Z][a-z]{2})\s+(\d\d)\s+([A-Z][a-z]{2})\s+(\d\d)\s*(?:\u00dd\s*)?(.+?)\s{2,}(-?)\$?([\d,]+\.\d\d)\s*$/;
   const rows=[],seen=new Set;let pay=0,net=0,sec='';
   for(const l of lines){
     if(/Your payments/.test(l))sec='pay';else if(/Your new charges and credits/.test(l))sec='chg';
-    const m=l.match(R);if(!m)continue;const[,tm,td,,,d0,neg,amt]=m,a=num(amt),k=l.trim();if(seen.has(k))continue;seen.add(k);
+    const m=l.match(R);if(!m)continue;const[,tm,td,,,d0,neg,amt]=m,a=num(amt);
     const desc=d0.replace(CAT,'').replace(/^\u00dd\s*/,'').replace(/\s{2,}/g,' ').trim();
     const isPay=sec==='pay'||/PAYMENT - THANK YOU/.test(desc),cr=isPay||!!neg;isPay?pay+=a:net+=neg?-a:a;
     rows.push([`${yr(tm)}-${p2(mi(tm))}-${p2(+td)}`,desc,cr?'':a.toFixed(2),cr?a.toFixed(2):'',isPay?'Payment':cr?'Credit':'Purchase',acct])}
-  const tp=num((t.match(/Total\s+payments\s+\$([\d,]+\.\d\d)/)||[])[1]||'NaN');
-  return{bank:'CIBC',acct,key:p[0],ok:Math.abs(tp-pay)<.01||!rows.length,rows}}
+  const G=t.slice(Math.max(0,t.search(/account\s+at\s+a\s+glance/i))),gv=re=>{const m=G.match(re);return m?num(m[1]):0};
+  const sp=gv(/Payments\s+\$?([\d,]+\.\d\d)/),soc=gv(/Other\s+credits\s+\$?([\d,]+\.\d\d)/),sch=gv(/Total\s+charges\s+\+\s*\$?([\d,]+\.\d\d)/);
+  let ch=0,oc=0;for(const r of rows)r[4]==='Purchase'?ch+=+r[2]:r[4]==='Credit'&&(oc+=+r[3]);
+  return{bank:'CIBC',acct,key:p[0],ok:!rows.length||Math.abs(sp-pay)<.01&&Math.abs(soc-oc)<.01&&Math.abs(sch-ch)<.01,rows}}
 const q=v=>`"${String(v).replace(/"/g,'""')}"`;
 return function(files){
   const out=[],notes=[],keys=new Set,accts=new Set,banks=new Set;
