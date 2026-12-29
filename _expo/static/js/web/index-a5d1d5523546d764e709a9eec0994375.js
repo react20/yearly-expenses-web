@@ -112,30 +112,30 @@ function wsCard(lines){
   const ini=raw.filter(r=>/initiated/i.test(r.ty)),pos=raw.filter(r=>/Refund settled/i.test(r.ty)&&r.a>0);
   return{bank:'Wealthsimple',acct,key:p[0],ok:ok&&ini.length===pos.length,rows:rows.map(r=>{const isPay=/^Payment/i.test(r.ty),cr=r.a<0;return[r.d,isPay?`Payment ${r.desc}`:r.desc,cr?'':r.a.toFixed(2),cr?(-r.a).toFixed(2):'',isPay?'Payment':cr?'Credit':'Purchase',acct]})}}
 function wsChq(lines,name){
-  const t=lines.join('\n');if(!/Wealthsimple/.test(t)||!/Chequing\s+monthly\s+statement/i.test(t))return null;
+  const t=lines.join('\n');if(!/Wealthsimple/.test(t)||!/(Chequing|Cash)\s+monthly\s+statement/i.test(t))return null;
   const p=t.match(/([A-Z][a-z]{2})\s+(\d{1,2})\s*-\s*([A-Z][a-z]{2})\s+(\d{1,2}),\s*(\d{4})/);if(!p)return null;
   const no=(t.match(/Account\s+number:\s*(\d{5,})/)||[])[1]||'';
-  const nk=nick(name);const acct=`Wealthsimple ${nk&&!/^(Wealthsimple|Ws|Monthly|Statement)$/i.test(nk)?nk:'Chequing'}`;
+  const nk=/^(?:[0-9a-f]{8}-)?WK[0-9A-Z]+_/i.test(String(name).replace(/^.*[\\/]/,''))?'':nick(name);const acct=`Wealthsimple ${nk&&!/^(Wealthsimple|Ws|Monthly|Statement)$/i.test(nk)?nk:'Chequing'}`;
   const bi=t.search(/\d\s+BALANCE/),bm=bi<0?[]:[...t.slice(bi,bi+400).matchAll(/\$([\d,]+\.\d\d)/g)];const OB=bm.length>1?num(bm[0][1]):NaN,CB=bm.length>1?num(bm[1][1]):NaN;
-  const R=/^\s*(\d{4}-\d\d-\d\d)\s+(\d{4}-\d\d-\d\d)\s+(.+?)\s{2,}([\u2013\u2014-]?)\s*\$([\d,]+\.\d\d)\s+([\u2013\u2014-]?)\s*\$([\d,]+\.\d\d)\s*$/;
+  const R=/^\s*(\d{4}-\d\d-\d\d)\s+(?:(\d{4}-\d\d-\d\d)\s+)?(.+?)\s{2,}([\u2013\u2014-]?)\s*\$([\d,]+\.\d\d)\s+([\u2013\u2014-]?)\s*\$([\d,]+\.\d\d)\s*$/;
   const raw=[];let cur=null,dc=-1;
-  for(const l of lines){const m=l.match(R);if(m){dc=l.indexOf(m[3],l.indexOf(m[2])+10);cur={d:m[1],desc:m[3].trim(),a:(m[4]?-1:1)*num(m[5]),b:(m[6]?-1:1)*num(m[7])};raw.push(cur);continue}
+  for(const l of lines){const m=l.match(R);if(m){dc=l.indexOf(m[3],l.indexOf(m[2]||m[1])+10);cur={d:m[1],desc:m[3].trim(),a:(m[4]?-1:1)*num(m[5]),b:(m[6]?-1:1)*num(m[7])};raw.push(cur);continue}
     if(cur&&dc>0&&l.trim()&&Math.abs(l.search(/\S/)-dc)<=2&&!/\$/.test(l)&&!/Date is when|Posted date|Page \d/i.test(l)){cur.desc+=' '+l.trim();cur=null;continue}
     if(l.trim())cur=null}
   let run=OB,ok=!isNaN(OB);for(const r of raw){run=Math.round((run+r.a)*100)/100;if(Math.abs(run-r.b)>.005)ok=!1}
   ok=ok&&Math.abs(run-CB)<.005;
   const clean=d=>d.replace(/\u00ae/g,'').replace(/^Interac e-Transfer\s+Received from\s+/i,'').replace(/^Interac e-Transfer\s+Out to\s+/i,'').replace(/^Pre-authorized Debit to\s+/i,'').replace(/^Direct deposit from\s+/i,'').replace(/\.$/,'').replace(/\s{2,}/g,' ').trim();
   const kind=d=>/^Interac e-Transfer\s*\u00ae?\s*Received/i.test(d)?'e-Transfer in':/^Interac e-Transfer\s*\u00ae?\s*Out/i.test(d)?'e-Transfer out':/^Pre-authorized Debit/i.test(d)?'Pre-authorized debit':/^Direct deposit/i.test(d)?'Direct deposit':'';
-  return{bank:'Wealthsimple',acct,acctNo:no,key:p[0]+no,ok,rows:raw.map(r=>{const k=kind(r.desc),c=clean(r.desc),tr=/^Transfer (in|out)\b|^Credit card payment|^Bill payment to Wealthsimple/i.test(r.desc);return[r.d,k?`${c} (${k})`:c,r.a<0?(-r.a).toFixed(2):'',r.a>0?r.a.toFixed(2):'',tr?'Internal Transfer':r.a>0?'Deposit':'Withdrawal',acct,no]})}}
+  return{bank:'Wealthsimple',acct,acctNo:no,key:p[0]+no,ok,rows:raw.map(r=>{const k=kind(r.desc),c=clean(r.desc),tr=/^Transfer (in|out)\b|^Credit card payment|^Bill payment to Wealthsimple/i.test(r.desc);return[r.d,k?(/^Interac e-Transfer/i.test(c)?`Interac ${k}`:`${c} (${k})`):c,r.a<0?(-r.a).toFixed(2):'',r.a>0?r.a.toFixed(2):'',tr?'Internal Transfer':r.a>0?'Deposit':'Withdrawal',acct,no]})}}
 const q=v=>`"${String(v).replace(/"/g,'""')}"`;
 return function(files){
   const out=[],notes=[],keys=new Set,accts=new Set,banks=new Set;
-  for(const f of files){const lines=layout(f.pages),r=scotia(lines)||scotiaBank(lines)||cibc(lines)||wsCard(lines)||wsChq(lines,f.name)||td(lines,f.name);
+  const CODE=n=>(String(n).replace(/^.*[\\/]/,'').match(/(WK[0-9A-Z]{6,})/i)||[])[1]||'',KN={};for(const f of files){const lines=layout(f.pages),r=scotia(lines)||scotiaBank(lines)||cibc(lines)||wsCard(lines)||wsChq(lines,f.name)||td(lines,f.name);
     if(!r){notes.push(`${f.name}: not a statement this app can read (TD, Scotiabank or Wealthsimple bank account, Scotiabank Visa, CIBC or Wealthsimple credit card).`);continue}
     if(keys.has(r.acct+r.key)){notes.push(`${f.name}: same statement as another file \u2014 skipped.`);continue}
-    keys.add(r.acct+r.key);accts.add(r.acct);banks.add(r.bank);out.push(...r.rows);
+    keys.add(r.acct+r.key);accts.add(r.acct);banks.add(r.bank);const cd=CODE(f.name);if(cd&&r.acctNo)KN[cd]=r.acctNo;for(const row of r.rows)row._cd=cd;out.push(...r.rows);
     if(!r.ok)notes.push(`${f.name}: totals didn\u2019t match the statement \u2014 check this month.`)}
-  out.sort((a,b)=>a[0]<b[0]?-1:a[0]>b[0]?1:0);
+  for(const row of out){if(row._cd&&KN[row._cd]&&!row[6])row[6]=KN[row._cd]}out.sort((a,b)=>a[0]<b[0]?-1:a[0]>b[0]?1:0);
   const nm=[...accts].join('-').toLowerCase().replace(/[^a-z0-9]+/g,'-')+'.csv';
   return{name:nm,count:files.length,notes,text:[['Date','Description','Debit','Credit','Type','Account','Account number'],...out.map(r=>r.length>6?r:[...r,''])].map(r=>r.map(q).join(',')).join('\n')}}}
 
